@@ -1076,7 +1076,13 @@ def _get_attr(self, name):
 def _import_module(import_name, safe=False):
     try:
         if import_name.startswith('__runtime__.'):
-            return sys.modules[import_name]
+            try:
+                return sys.modules[import_name]
+            except KeyError:
+                # a runtime module that was not registered by
+                # dill.session.load_module: create it so the saved
+                # module state can be restored
+                return ModuleType(import_name.partition('.')[-1])
         elif '.' in import_name:
             items = import_name.split('.')
             module = '.'.join(items[:-1])
@@ -1804,7 +1810,12 @@ def save_weakproxy(pickler, obj):
     return
 
 def _is_builtin_module(module):
-    if not hasattr(module, "__file__"): return True
+    if not hasattr(module, "__file__"):
+        # Real builtin and frozen modules have a module spec, while
+        # modules created at runtime (e.g. with types.ModuleType) do not.
+        # Importable modules also stay saved by reference.
+        return (getattr(module, "__spec__", None) is not None
+                or module in sys.modules.values())
     if module.__file__ is None: return False
     # If a module file name starts with prefix, it should be a builtin
     # module, so should always be pickled as a reference.

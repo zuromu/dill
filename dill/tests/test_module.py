@@ -78,7 +78,27 @@ def test_module_is_none():
     assert dill.copy(obj)(3) == obj(3)
 
 
+def test_runtime_module_without_file():
+    from types import ModuleType
+    # a module created at runtime has no __file__ and no module spec, so it
+    # must be saved by value instead of as a reference to its name
+    module = ModuleType('dill_test_runtime')
+    module.attr = 42
+    restored = dill.loads(dill.dumps(module))
+    assert restored is not module
+    assert restored.__name__ == 'dill_test_runtime'
+    assert restored.attr == 42
+    # even when the name matches an importable module, the contents must
+    # not be silently dropped in favour of the imported module
+    shadow = ModuleType('types')
+    shadow.attr = 43
+    restored = dill.copy(shadow)
+    assert restored is not shadow
+    assert restored.attr == 43
+
+
 if __name__ == '__main__':
     test_attributes()
     test_diff_attributes()
     test_module_is_none()
+    test_runtime_module_without_file()
