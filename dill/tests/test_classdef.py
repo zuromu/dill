@@ -336,6 +336,32 @@ def test_inherit(): #NOTE: see issue #612
     assert Bar.__dict__['n'] is Baz.__dict__['n']
 
 
+def test_init_subclass(): #NOTE: see issue #846
+    # the kwargs passed to __init_subclass__ are not recorded on the class, so
+    # the state it set must survive the roundtrip instead of being recomputed
+    class Base:
+        def __init_subclass__(cls, **kwds):
+            cls.kwds = kwds
+
+    class Stored(Base, extra=5):
+        pass
+
+    assert Stored.kwds == {'extra': 5}
+    assert dill.loads(dill.dumps(Stored)).kwds == {'extra': 5}
+
+    # a required keyword argument must not break the restore
+    class StrictBase:
+        def __init_subclass__(cls, *, tag):
+            cls.tag = tag
+
+    class Tagged(StrictBase, tag='x'):
+        pass
+
+    restored = dill.loads(dill.dumps(Tagged))
+    assert restored.__bases__[0].__name__ == 'StrictBase'
+    assert restored.tag == 'x'
+
+
 if __name__ == '__main__':
     test_class_instances()
     test_class_objects()
@@ -351,3 +377,4 @@ if __name__ == '__main__':
     test_metaclass()
     test_enummeta()
     test_inherit()
+    test_init_subclass()

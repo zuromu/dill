@@ -601,8 +601,58 @@ def _unmarshal(string):
 def _load_type(name):
     return _reverse_typemap[name]
 
-def _create_type(typeobj, *args):
-    return typeobj(*args)
+def _noop_init_subclass(cls, **kwds):
+    return None
+
+_missing = object()
+
+# names that type.__new__ sets itself, so restoring them with setattr would
+# either fail or replace the implicit classmethod wrapping
+_NOT_RESTORED = frozenset((
+    '__dict__', '__weakref__', '__classcell__', '__slots__',
+    '__init_subclass__', '__class_getitem__',
+))
+
+def _create_type(typeobj, name, bases, namespace):
+    saved = dict(namespace)
+    try:
+        cls = typeobj(name, bases, namespace)
+    except TypeError:
+        # a base's __init_subclass__ may require keyword arguments that are
+        # not recorded on the class, so it cannot be called with them again;
+        # the saved namespace already holds the state it set, so recreate the
+        # class with those hooks disabled
+        hooks = []
+        try:
+            seen = set()
+            for base in bases:
+                for klass in getattr(base, '__mro__', (base,)):
+                    if klass is object or id(klass) in seen or \
+                            '__init_subclass__' not in vars(klass):
+                        continue
+                    seen.add(id(klass))
+                    hook = vars(klass)['__init_subclass__']
+                    try:
+                        klass.__init_subclass__ = classmethod(_noop_init_subclass)
+                    except (AttributeError, TypeError):
+                        continue
+                    hooks.append((klass, hook))
+            cls = typeobj(name, bases, saved)
+        finally:
+            for klass, hook in hooks:
+                klass.__init_subclass__ = hook
+    else:
+        # __init_subclass__ ran again on creation and may have overwritten
+        # the state recorded in the namespace (with defaults, since its
+        # keyword arguments are gone): put the recorded state back
+        for key, value in saved.items():
+            if key in _NOT_RESTORED or cls.__dict__.get(key, _missing) is value:
+                continue
+            try:
+                setattr(cls, key, value)
+            except (AttributeError, TypeError):
+                pass
+    return cls
 
 def _create_function(fcode, fglobals, fname=None, fdefaults=None,
                      fclosure=None, fdict=None, fkwdefaults=None):
